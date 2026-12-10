@@ -42,7 +42,6 @@ This function should only modify configuration layer settings."
      ansible
      react
      rust
-     javascript
      yaml
      (go :variables
          go-tab-width 2
@@ -60,7 +59,7 @@ This function should only modify configuration layer settings."
      ;; helm
      html
      (javascript :variables
-                 javascript-backend 'tide
+                 javascript-backend 'lsp
                  js-indent-level 2)
      ivy
      lsp
