@@ -83,11 +83,6 @@ export LD_LIBRARY_PATH=/usr/local/lib
 
 export LOCALE_ARCHIVE=/usr/lib/locale/locale-archive
 
-# add local bin to the path if it exists
-if [ -d ~/.local/bin ]; then
-  export PATH="$HOME/.local/bin:$PATH"
-fi
-
 if [ -d /opt/go/current/bin ]; then
   export PATH="/opt/go/current/bin:$PATH"
 fi
@@ -108,6 +103,11 @@ fi
 # If there's a more local one, let's source it.
 if [ -f ~/.bashrc.local ]; then
   . ~/.bashrc.local
+fi
+
+# add local bin to the path if it exists
+if [ -d ~/.local/bin ]; then
+  export PATH="$HOME/.local/bin:$PATH"
 fi
 
 export DOCKER_BUILDKIT=1
