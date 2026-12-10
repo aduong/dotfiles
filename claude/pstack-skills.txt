@@ -1,0 +1,77 @@
+# pstack skills that setup.sh links from ~/workspace/github/pstack/skills into ~/.claude/skills.
+# One skill per line; text after "#" is ignored. Delete a line to drop a skill, then rerun setup.sh.
+
+# Understanding code and decisions
+how            # walkthrough of how X works, where something should live
+why            # cited rationale for a design, regression, or threshold
+teach          # runs how + why and weaves one plain explanation
+reframe        # expert vocabulary for what you're building, from neighbouring fields
+bro            # restate the last message in plain language
+in-your-own-words  # Claude restates your goal and problem before working
+
+# Design
+architect      # types, signatures, modules first; stays in the loop during implementation
+figure-it-out  # auditable playbook for large, multi-part, or unattended work
+sharpen        # make a task deeper, not bigger, and rewrite the prompt
+interrogate    # adversarial review of a design or code; find blind spots
+
+# Verification and review
+blast-radius   # what a change could break beyond the diff, proven by running code
+benchmark-checklist  # vet a measurement before reporting or acting on it
+tdd            # test-first, only where a cheap test target exists
+statechart     # check a TLA+ model or Lean proof, draw it, shortest bug paths (needs Java)
+create-formal-verification-skill    # build a repo skill that formally verifies the riskiest code
+maintain-formal-verification-skill  # bring formal models back in line after code changes
+create-verification-skill    # build a repo skill that drives the app like a user
+maintain-verification-skill  # keep that skill current
+no-comments    # "Comment Sicko" subagent audits comments; compare with your comment bar
+
+# Improving how agents work in a repo
+correct        # make a repeated agent mistake impossible: architecture, types, lint, test
+automate-me    # mine transcripts for repeated work and turn it into skills
+
+# Session continuity (overlap your handoff and retro skills; compare)
+recall         # rebuild recent working context from chat history and live state
+ketchup        # catch up on what changed since your last message, with what waits on you
+reflect        # route learnings from this transcript into skill edits
+show-me-your-work  # TSV decision trail for long or unattended work
+
+# Writing (compete with doc-critique; compare before relying on them)
+unslop         # cut AI tells from writing; teach uses it
+technical-writing  # docs, PR descriptions, commit messages
+
+# Working style: poteto-mode reads the principle skills below by relative path, so keep them together
+poteto-mode
+poteto-help    # which pstack skill fits what you're doing
+principle-attack-the-premise
+principle-boundary-discipline
+principle-build-the-lever
+principle-encode-lessons-in-structure
+principle-exhaust-the-design-space
+principle-experience-first
+principle-explain-the-number
+principle-fix-root-causes
+principle-foundational-thinking
+principle-guard-the-context-window
+principle-laziness-protocol
+principle-make-operations-idempotent
+principle-migrate-callers-then-delete-legacy-apis
+principle-minimize-reader-load
+principle-model-the-domain
+principle-never-block-on-the-human
+principle-outcome-oriented-execution
+principle-prove-it-works
+principle-redesign-from-first-principles
+principle-separate-before-serializing-shared-state
+principle-sequence-verifiable-units
+principle-subtract-before-you-add
+principle-test-behavior-not-implementation
+principle-type-system-discipline
+
+# Left out
+# setup-pstack   # writes ~/.claude/rules/pstack-models.md, loaded into every session; Claude can trigger it itself
+# make-bot-ui    # Cursor bot UIs; tells the agent to run curl | sudo sh for Tailscale
+# ketchup-video  # ketchup as a subtitled slide video
+# arena          # N candidates at one task, graft the best parts together; expensive
+# swarm          # N parallel workers, one report; expensive
+# typescript-best-practices  # TS conventions
