@@ -126,3 +126,5 @@ eval "$(fzf --bash)"
 [[ -e ~/.nix-profile/share/autojump/autojump.bash ]] && . ~/.nix-profile/share/autojump/autojump.bash
 
 export LADSPA_PATH=/usr/local/lib/ladspa:/usr/lib/ladspa
+eval "$(direnv hook bash)"
+export CLAUDE_ENV_FILE="$HOME/.claude/direnv.sh"
