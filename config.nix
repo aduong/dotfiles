@@ -11,10 +11,14 @@
           autojump
           awscli2
           bazelisk
+          bun
+          chafa
           crane
           cowsay
           curl
+          direnv
           emacs
+          exiftool
           evince
           figlet
           fzf
@@ -26,7 +30,9 @@
           (lib.lowPrio gotools)
           graphviz
           htop
+          imagemagick
           jq
+          just
           krew
           kubectl
           kubectx
@@ -34,12 +40,15 @@
           kubernetes-helm
           kustomize
           magic-wormhole
+          mermaid-cli
           (lib.lowPrio minikube)
           (lib.lowPrio moreutils)
+          mise
           mosh
           navi
           ncdu
           ngrok
+          nix-direnv
           nmap
           nodejs_26
           ntp
@@ -74,6 +83,7 @@
           tilt
           traceroute
           tree
+          uv
           v4l-utils
           vault
           vlc
