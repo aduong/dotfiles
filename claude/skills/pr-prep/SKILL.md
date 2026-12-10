@@ -1,0 +1,42 @@
+---
+name: pr-prep
+description: Use when getting a branch ready for review or for a PR: "pr prep", "get this into PR shape", "simplicity pass", "comment pass", "naming pass", "test pass", "commit pass", "commit message reduction", "pr pass", "draft the PR". With no argument, runs every pass in order; with pass names, runs only those.
+argument-hint: "[simplicity|comments|naming|tests|commits|pr]... [branch]"
+---
+
+# PR prep
+
+Scope: the current branch's commits against its base (the stack parent for a stacked branch, else the default branch). Passes, in order:
+
+1. **simplicity**: fresh subagent reviews the diff for minimalism: unused or speculative flags, options, and abstractions; machinery for futures not yet decided; code a simpler design removes. Include manual resource management the language's scoping already handles: explicit `drop`s, early unlocks, manual closes or cleanups; ask whether it's needed at all, and if so restructure so scope does it (lock in the loop header, a block, a helper). Also every function-typed parameter: does it vary in production, or only for tests? Don't flag a Go interface declared by its consumer, even if another package declares the same one; that is the convention. In the api repo, flag Go loops that a `lib/fp` helper makes shorter or clearer, including a small generic addition to `lib/fp`. Bring findings back as a table with columns #, Finding (with `file:line`), Recommendation, and Why, one row per finding, ordered by value. Relay the reviewer's table to Adrian as is; where you disagree, add your view in the row's Why cell, marked for discussion. Do not apply until Adrian picks; he often takes some, rejects some, and asks to check a class of issue further.
+2. **comments**: fresh subagent audits comments against the CLAUDE.md comment bar, plus the repo's `review-comments` skill if it has one. The subagent must not inherit this session's reasons for each comment. A comment about non-local behaviour becomes a design question for the PR or r3 thread, not a kept comment. A function doc that explains more than the function's contract: move the reason to the line it constrains or to the module doc, or drop it.
+3. **naming**: descriptive identifiers per CLAUDE.md; cite the precedent for any terse name kept.
+4. **tests**: keep tests that pin behaviour a reviewer cares about; cut ones that restate the implementation, duplicate coverage, or pre-chew arithmetic. Each commit builds and its unit tests pass. In a Bazel repo, also run what CI runs, after the language-native checks: `~/.claude/skills/pr-prep/bazel-check.sh <base>` (bazel build and test on the changed packages) with each commit of a stack checked out (at least the tip), and again on every tip after an amend or rebase that changes code, before publishing it anywhere. `go vet`/`go test` skip nogo lints, and cargo in a build container has libraries the Bazel sandbox and CI lack; both have failed CI after passing locally. Bazel builds don't need the tilt lock.
+5. **commits**: one logical change per commit, ordered for review; messages per [Commit messages](#commit-messages). Rewrite history only on branches not yet approved; on approved branches, add commits.
+6. **pr**: draft title and body from the commit messages. Adrian creates the PR himself.
+   - **Single commit:** title is the commit's title, body is the commit message's body. Add only what helps review beyond reading the commit: extra context, links to related artifacts (design doc, other PRs, tickets), the objection a reviewer is most likely to raise with its answer, a brief test plan.
+   - **Several commits:** title and body summarize them, unless one commit is the main one; then its message drives the summary and the others are mentioned as supporting it.
+   - **Template sections** (`.github/pull_request_template.md` in the api repo): Summary, Motivation (the Linear issue), Risks, Test plan, Rollout plan, Is this safe to roll back?
+     - **Test plan:** "Automated:" with the tests in the repo, then any manual testing (not captured in repo scripts or code) and its environment.
+     - **Rollout plan:** usually "Standard rollout for <component>" (e.g. "Standard SFS guest/host daemon rollout"); spell out only special phasing or dependencies between deploys.
+     - **Rollback:** usually just "Yes."; anything else is remarkable and needs instructions.
+
+If the branch adds or upgrades third-party dependencies, review them per [dependency-review.md](dependency-review.md) alongside the simplicity pass, and bring the verdicts back with its findings.
+
+Apply passes 2–5 directly, then report a punch list per pass. Never push; name the branches that moved.
+
+Run all passes before any human review of code, Adrian's included (r3, a PR, a teammate). Record each finished pass per branch in the project's status or notes file (`<branch> <commit>: simplicity, comments, naming, tests, commits, pr`), and check that record before handing a branch to a reviewer. A rewrite that changes code invalidates the passes after simplicity; rerun them.
+
+## Commit messages
+
+The message as a whole is a summary that eases the reader into the diff: it puts them in the right frame of mind and gives enough context to start reading. A summary is briefer than what it summarizes; its brevity comes from that, not from a length limit. The bigger, more nuanced or more complex the change, the longer the message may be; the more mundane and inconsequential, the shorter. A mundane change gets one or two sentences: what it does, plus the one fact the diff can't show, e.g. "Log the git commit that the binary was built with on startup. The commit is determined at build time." Motivation and mechanism go in only when a reviewer can't infer them.
+
+- **Title:** the functionality enabled or changed. If the commit is incomplete on its own, what it adds, and the body relates that to the functionality it serves. For a bug, the change in functionality that addresses it.
+- **Body:** what is added or changed, detailed enough for someone familiar with this part of the codebase. Don't translate the diff into English: the diff already says what each step does.
+- **Nuance the diff can't carry:** code comments stay local and don't describe non-local behaviour, so the commentary that ties the pieces together (how this part fits the others, and why it's shaped this way) lives in the message.
+- **Other commits:** a message may reference past and future commits, e.g. "nothing calls this until the handover commit".
+- **Issue:** prefix the title with the one Linear issue the commit serves, e.g. `[SFS-40] …`. Related issues go at the end, as "Related: SFS-55", unless the body already names them.
+- **Leave out:** incidents, test results, and notes on what is out of scope (they belong in the PR description); motivation a sibling commit already gives; anything a code comment says.
+- **Rewrite, don't patch:** after reworking a commit (scope change, rename, split), rewrite its message from scratch against the final diff rather than editing the old message.
+- **Subagents:** a subagent that writes commits gets a pointer to this section, not a paraphrase.
+- **Wording:** state conditions plainly ("if a host daemon cannot hand over because its guest holds locks, then …") rather than in compressed idioms ("costs that guest …"). Present design choices as choices, not as the only option.
