@@ -422,6 +422,6 @@ main() {
   cargo_install
 }
 
-if [[ $0 != bash ]]; then
+if [[ $0 == "${BASH_SOURCE[0]}" ]]; then
   main
 fi
