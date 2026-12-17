@@ -52,5 +52,6 @@
 	skippedCherryPicks = false
 [init]
 	defaultBranch = main
+	defaultObjectFormat = sha256
 [rerere]
 	enabled = true
