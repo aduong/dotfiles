@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Rejects a commit whose added lines (pre-commit) or message (commit-msg) match the denylist
+# kept in the private dotfiles repo, since this repo is public.
+set -euo pipefail
+
+denylist=${DOTFILES_PRIVATE:-~/workspace/dotfiles-private}/public-denylist.txt
+if [[ ! -r $denylist ]]; then
+  echo "$(basename "$0"): no denylist at $denylist; refusing to commit to this public repo unchecked" >&2
+  exit 1
+fi
+patterns=$(grep -v -e '^#' -e '^[[:space:]]*$' "$denylist")
+
+if [[ $(basename "$0") == commit-msg ]]; then
+  text=$(grep -v '^#' "$1")
+else
+  text=$(git diff --cached -U0 --no-color | grep '^+' | grep -v '^+++ ' || true)
+fi
+
+if hits=$(grep -n -i -E -f <(echo "$patterns") <<< "$text"); then
+  echo "$(basename "$0"): private details in a commit to a public repo:" >&2
+  echo "$hits" | head -20 >&2
+  exit 1
+fi
