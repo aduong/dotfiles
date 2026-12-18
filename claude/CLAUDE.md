@@ -52,6 +52,10 @@ Until the next `/claude-retro` scores them, which removes this section:
 
 - After a pstack skill finishes, ask in one line, starting with "pstack check:", whether it was worth it. A pstack skill is one where `ls -l ~/.claude/skills/<name>` points into `~/workspace/github/pstack`; check before asking.
 
+# Skills
+
+When one of my skills and a repo's or team's skill cover the same task, use mine; use theirs only for what mine doesn't cover.
+
 # Prose
 
 Prose written for me to read (docs, PR bodies, Slack) follows the `doc-critique` skill's register and structure rules.
