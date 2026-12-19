@@ -32,6 +32,8 @@ PR_CACHE = os.path.join(CACHE_DIR, 'prs.json')
 PR_LOCK = os.path.join(CACHE_DIR, 'prs.lock')
 PR_REFRESH_SECONDS = 120
 PR_SEARCH_LIMIT = 100
+# The search takes about 1s; a hung fetch holds PR_LOCK and so delays the next refresh by at most this.
+PR_FETCH_TIMEOUT_SECONDS = 10
 PR_QUERY = '''query($q: String!, $n: Int!) { search(query: $q, type: ISSUE, first: $n) { nodes { ... on PullRequest {
   number state isDraft headRefName updatedAt repository { name } } } } }'''
 BRANCH_MAX_AGE_DAYS = 14
@@ -165,9 +167,13 @@ def refresh_prs():
         except BlockingIOError:
             return
         cache = read_pr_cache()
-        result = subprocess.run(
-            ['gh', 'api', 'graphql', '-f', f'query={PR_QUERY}', '-f', 'q=author:@me is:pr sort:updated-desc',
-             '-F', f'n={PR_SEARCH_LIMIT}'], capture_output=True, text=True)
+        try:
+            result = subprocess.run(
+                ['gh', 'api', 'graphql', '-f', f'query={PR_QUERY}', '-f', 'q=author:@me is:pr sort:updated-desc',
+                 '-F', f'n={PR_SEARCH_LIMIT}'], capture_output=True, text=True, timeout=PR_FETCH_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            write_pr_cache({**cache, 'error': [f'gh timed out after {PR_FETCH_TIMEOUT_SECONDS}s'], 'error_at': time.time()})
+            return
         now = time.time()
         if result.returncode != 0:
             write_pr_cache({**cache, 'error': result.stderr.strip().splitlines()[-1:] or ['gh failed'], 'error_at': now})
