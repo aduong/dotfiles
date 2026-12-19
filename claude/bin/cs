@@ -1,0 +1,217 @@
+#!/usr/bin/env -S python3 -I
+"""Shows Claude sessions waiting on you and the branches they are working on.
+
+Usage: cs [--all]
+
+Sessions: idle sessions, quickest asks first (approve, act, answer, review), then unknown, wait and none,
+longest waiting first within each. The ask comes from ~/.claude/needs (written by `needs`, required by the
+needs-check Stop hook), or, marked ?, from the transcript's last line. Liveness and status come from ~/.claude/sessions.
+
+Branches: one row per branch in ~/.claude/stages (written by `stage`), newest first, with its stage, PR, and
+the session that recorded it. Branches whose PR is merged or closed, or untouched for BRANCH_MAX_AGE_DAYS,
+are hidden. --all shows busy sessions and hidden branches.
+"""
+import concurrent.futures
+import datetime
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+CLAUDE = os.path.expanduser('~/.claude')
+PR_CACHE = os.path.expanduser('~/.cache/cs/prs.json')
+PR_CACHE_SECONDS = 300
+BRANCH_MAX_AGE_DAYS = 14
+TRANSCRIPT_TAIL_BYTES = 512 * 1024
+# The Stop hook stamps the needs record just before the session turns idle; a turn interrupted with Esc skips
+# the hook, leaving an older record behind.
+NEEDS_STALE_SECONDS = 30
+SESSION_WIDTH = 32
+BRANCH_WIDTH = 40
+NEEDS_ORDER = ('approve', 'act', 'answer', 'review', '?', 'wait', 'none')
+REQUIRED_FIELDS = {'pid': int, 'procStart': str, 'sessionId': str, 'cwd': str, 'status': str, 'statusUpdatedAt': int}
+# shell: the turn ended with a background shell still running, so the session is idle to Adrian.
+STATUSES = ('idle', 'busy', 'shell')
+
+
+def fail(message):
+    sys.exit(f'cs: {message}')
+
+
+def load_session(path):
+    with open(path) as f:
+        session = json.load(f)
+    for field, kind in REQUIRED_FIELDS.items():
+        if not isinstance(session.get(field), kind):
+            fail(f'{path}: field {field!r} is {session.get(field)!r}, expected {kind.__name__}; the session file format changed')
+    if session['status'] not in STATUSES:
+        fail(f'{path}: status {session["status"]!r} is not one of {STATUSES}; the session file format changed')
+    return session
+
+
+def is_alive(session):
+    try:
+        with open(f'/proc/{session["pid"]}/stat') as f:
+            stat = f.read()
+    except FileNotFoundError:
+        return False
+    # comm, field 2, may hold spaces, so fields are counted from its closing paren; starttime is field 22.
+    return stat[stat.rindex(')') + 2:].split()[19] == session['procStart']
+
+
+def live_sessions():
+    sessions = [load_session(path) for path in glob.glob(os.path.join(CLAUDE, 'sessions', '*.json'))]
+    # A parked session handed its conversation to a bg job, which has its own session file.
+    return [s for s in sessions if 'parkedJobId' not in s and is_alive(s)]
+
+
+def last_said(session_id):
+    paths = glob.glob(os.path.join(CLAUDE, 'projects', '*', f'{session_id}.jsonl'))
+    if not paths:
+        return ''
+    with open(paths[0], 'rb') as f:
+        f.seek(max(0, os.fstat(f.fileno()).st_size - TRANSCRIPT_TAIL_BYTES))
+        lines = f.read().splitlines()[1:]
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if entry.get('type') != 'assistant' or entry.get('isSidechain'):
+            continue
+        content = entry.get('message', {}).get('content')
+        texts = [c.get('text', '') for c in content if c.get('type') == 'text'] if isinstance(content, list) else []
+        text_lines = [t.strip() for text in texts for t in text.splitlines() if t.strip()]
+        if text_lines:
+            return re.sub(r'^([-*>] |\d+\. )', '', text_lines[-1])
+    return ''
+
+
+def needs(session):
+    try:
+        with open(os.path.join(CLAUDE, 'needs', session['sessionId'])) as f:
+            record = json.load(f)
+    except FileNotFoundError:
+        record = None
+    stopped_at = (record or {}).get('stopped_at') or 0
+    if record and record['kind'] != '?' and stopped_at >= session['statusUpdatedAt'] - NEEDS_STALE_SECONDS * 1000:
+        return record['kind'], record['ask']
+    return '?', last_said(session['sessionId'])
+
+
+def branch_records():
+    root = os.path.join(CLAUDE, 'stages')
+    records = []
+    for path in glob.glob(os.path.join(root, '*', '**'), recursive=True):
+        if not os.path.isfile(path):
+            continue
+        with open(path) as f:
+            lines = [line for line in f.read().split('\n') if line.strip()]
+        if not lines:
+            continue
+        fields = lines[-1].split(' ', 4)
+        if len(fields) != 5:
+            fail(f'{path}: last line {lines[-1]!r} is not "date commit stage session worktree"')
+        date, commit, stage, session_id, worktree = fields
+        repo, branch = os.path.relpath(path, root).split(os.sep, 1)
+        records.append({'repo': repo, 'branch': branch, 'at': datetime.datetime.fromisoformat(date).timestamp(),
+                        'stage': stage, 'session_id': session_id, 'worktree': worktree})
+    return records
+
+
+def lookup_pr(worktree, branch):
+    if not os.path.isdir(worktree):
+        return None
+    result = subprocess.run(
+        ['gh', 'pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state'],
+        cwd=worktree, capture_output=True, text=True)
+    if result.returncode != 0:
+        return None
+    prs = json.loads(result.stdout)
+    return {'number': prs[0]['number'], 'state': prs[0]['state'].lower()} if prs else {}
+
+
+def attach_prs(records):
+    try:
+        with open(PR_CACHE) as f:
+            cache = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        cache = {}
+    now = time.time()
+    key = lambda r: f'{r["repo"]}/{r["branch"]}'
+    stale = [r for r in records if now - cache.get(key(r), {}).get('at', 0) > PR_CACHE_SECONDS]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        for record, pr in zip(stale, pool.map(lambda r: lookup_pr(r['worktree'], r['branch']), stale)):
+            if pr is not None:
+                cache[key(record)] = {'pr': pr, 'at': now}
+    os.makedirs(os.path.dirname(PR_CACHE), exist_ok=True)
+    with open(PR_CACHE + '.tmp', 'w') as f:
+        json.dump(cache, f)
+    os.replace(PR_CACHE + '.tmp', PR_CACHE)
+    for record in records:
+        record['pr'] = cache.get(key(record), {}).get('pr')
+
+
+def duration(seconds):
+    for unit, size in (('d', 86400), ('h', 3600), ('m', 60)):
+        if seconds >= size:
+            return f'{int(seconds // size)}{unit}'
+    return f'{int(seconds)}s'
+
+
+def clip(text, width):
+    return text if len(text) <= width else text[:max(0, width - 1)] + '…'
+
+
+def print_table(header, rows):
+    """Prints rows aligned under header, clipping the last column to the terminal width."""
+    widths = [max(len(r[i]) for r in [header, *rows]) for i in range(len(header) - 1)]
+    last_width = shutil.get_terminal_size().columns - sum(widths) - 2 * len(widths)
+    for r in [header, *rows]:
+        print('  '.join([*(cell.ljust(w) for cell, w in zip(r, widths)), clip(r[-1], last_width)]).rstrip())
+
+
+def main():
+    args = sys.argv[1:]
+    if set(args) - {'--all'}:
+        sys.exit(__doc__.split('\n\n')[1])
+    show_all = '--all' in args
+    now = time.time()
+
+    sessions = live_sessions()
+    names = {s['sessionId']: s.get('name') or s['sessionId'][:8] for s in sessions}
+    session_rows = []
+    for session in sessions:
+        if session['status'] == 'busy':
+            if show_all:
+                session_rows.append((len(NEEDS_ORDER), 0, ('busy', names[session['sessionId']], '', '')))
+            continue
+        kind, ask = needs(session)
+        waited = duration(now - session['statusUpdatedAt'] / 1000)
+        session_rows.append((NEEDS_ORDER.index(kind), session['statusUpdatedAt'],
+                             (waited, clip(names[session['sessionId']], SESSION_WIDTH), kind, re.sub(r'[*`]', '', ask))))
+    session_rows.sort(key=lambda r: r[:2])
+    print_table(('Waiting', 'Session', 'Needs', 'Ask'), [r[2] for r in session_rows])
+
+    records = branch_records()
+    attach_prs(records)
+    if not show_all:
+        records = [r for r in records if now - r['at'] < BRANCH_MAX_AGE_DAYS * 86400
+                   and (r['pr'] or {}).get('state') not in ('merged', 'closed')]
+    if not records:
+        return
+    records.sort(key=lambda r: -r['at'])
+    print()
+    print_table(('Branch', 'Stage', 'PR', 'Updated', 'Session'), [
+        (clip(r['branch'], BRANCH_WIDTH), r['stage'],
+         f'#{r["pr"]["number"]} {r["pr"]["state"]}' if r['pr'] else ('' if r['pr'] == {} else '?'),
+         duration(now - r['at']), names.get(r['session_id'], '-' if r['session_id'] == '-' else 'ended'))
+        for r in records])
+
+
+if __name__ == '__main__':
+    main()
