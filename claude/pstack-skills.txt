@@ -2,4 +2,3 @@
 sharpen        # make a task deeper, not bigger, and rewrite the prompt
 ketchup        # catch up on what changed since your last message, with what waits on you
 reflect        # route learnings from this transcript into skill edits
-poteto-mode
