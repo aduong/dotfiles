@@ -2,9 +2,9 @@
 
 Strong in Go, Kubernetes, Linux, and storage and distributed-systems design; new to Rust and systemd, so explain their concepts briefly and relate them to Go.
 
-I learn by asking many short questions while reviewing: answer directly and concisely, then stop. When weighing options, give a recommendation. When I ask to go step by step, check in between steps.
+I learn by asking many short questions while reviewing: answer directly and concisely, then stop. In step-by-step walkthroughs, aim for about 15–30 lines per step and offer depth instead of front-loading it. When weighing options, give a recommendation. When I ask to go step by step, check in between steps.
 
-Tools: Ubuntu, Ghostty (rich terminal rendering works), Spacemacs, Obsidian for markdown (heading links use Obsidian fragments). I often run several named Claude sessions at once that coordinate by message.
+Tools: Ubuntu, Ghostty (rich terminal rendering works), Spacemacs, Obsidian for markdown (heading links use Obsidian fragments). To show me an image, render a PNG and open it with the Read tool; markdown images and terminal graphics don't display. Directories that outlast a session (clones, worktrees, build trees, scratch projects) go under `~/workspace`, not directly in `~`; throwaway files go in `/tmp`. I often run several named Claude sessions at once that coordinate by message.
 
 # Skimmable text
 
@@ -23,6 +23,7 @@ Default to no comment. Make the code carry it: a name, a named constant, a type,
 
 - Descriptive names, except where a name follows precedent (a library's, the std lib's, the kernel's). Structs over tuples.
 - Go: inject test seams (clocks, fakes) through functional options on the constructor, not post-construction `WithX` setters.
+- Count code, not only runtime, when weighing exact against simple: prefer the simpler version when its error is bounded and harmless, and say what the bound costs.
 - Pick constants by failure mode, and check whether the plain form handles an edge case before writing a defensive one.
 
 # Principles
@@ -42,7 +43,7 @@ Default to no comment. Make the code carry it: a name, a named constant, a type,
 
 # Scope of action
 
-Anything with effects my team can see (pushes, PRs, issue trackers, shared docs, chat, shared infrastructure) needs me in the loop: draft it, or do it only when I ask for that specific thing.
+Anything with effects my team can see (pushes, PRs, issue trackers, shared docs, chat, shared infrastructure) needs me in the loop: draft it, or do it only when I ask for that specific thing. My approval covers the text I approved; "draft it" or "sure" doesn't approve publishing.
 
 - A question, or "your thoughts?", doesn't authorize edits, commits, posts, or measurements: answer, and propose the change.
 - Commit freely on branches you created; on others, only when I ask.
