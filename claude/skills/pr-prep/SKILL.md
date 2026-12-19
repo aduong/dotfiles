@@ -37,7 +37,8 @@ The message as a whole is a summary that eases the reader into the diff: it puts
 - **Nuance the diff can't carry:** code comments stay local and don't describe non-local behaviour, so the commentary that ties the pieces together (how this part fits the others, and why it's shaped this way) lives in the message.
 - **Other commits:** a message may reference past and future commits, e.g. "nothing calls this until the handover commit".
 - **Issue:** prefix the title with the one issue the commit serves, e.g. `[ABC-40] …`. Related issues go at the end, as "Related: ABC-55", unless the body already names them.
-- **Leave out:** incidents, test results, and notes on what is out of scope (they belong in the PR description); motivation a sibling commit already gives; anything a code comment says.
+- **Leave out:** incidents, test results, and notes on what is out of scope (they belong in the PR description); facts or motivation an earlier commit in the stack already gives; future work, unless it links the issue that tracks it; anything a code comment says.
+- **Examples:** `~/.claude/private/pr-prep.md` holds approved messages for changes of several sizes, when it exists. Match the length of the example closest in size and kind to the change.
 - **Rewrite, don't patch:** after reworking a commit (scope change, rename, split), rewrite its message from scratch against the final diff rather than editing the old message.
 - **Subagents:** a subagent that writes commits gets a pointer to this section, not a paraphrase.
 - **Wording:** state conditions plainly ("if the old process cannot hand over because a client holds locks, then …") rather than in compressed idioms ("costs that client …"). Present design choices as choices, not as the only option. Spell out domain shorthand ("data written into a mapping", not "stores").
