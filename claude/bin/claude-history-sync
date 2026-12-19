@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Updates the grep-friendly text copy of Claude Code transcripts.
+
+Usage: claude-history-sync [--all]
+
+Writes ~/.cache/claude-history/<project>/<date>-<session>.txt (the conversation, with local tool
+output truncated) and <date>-<session>.results.txt (every tool result in full) for each top-level
+transcript in ~/.claude/projects, skipping copies newer than their transcript unless --all. Each line is
+`L<raw line> <local time> <role>: <text>`, so a hit leads back to the raw JSONL line. Long text is
+split into several lines with the same prefix, so that a grep hit stays short.
+"""
+import datetime
+import json
+import os
+import re
+import sys
+
+PROJECTS = os.path.expanduser('~/.claude/projects')
+OUT = os.path.expanduser('~/.cache/claude-history')
+CHUNK = 500
+TOOL_RESULT_CHARS = 240
+# Results of these tools are documents fetched from outside the machine (docs, web pages, Slack,
+# subagent reports) and exist nowhere else locally, so they are kept whole; local tool output is not.
+FULL_RESULT_TOOLS = ('Agent', 'Task', 'WebFetch', 'WebSearch')
+NOISE_PREFIXES = (
+    '<task-notification', 'The fork runs', '## Context Usage', 'Base directory for this skill',
+    '<local-command', '<system-reminder', 'Caveat:', '[Request interrupted',
+)
+SUMMARY_PREFIX = 'This session is being continued'
+PEER_PREFIX = 'Another Claude session sent a message'
+
+
+def project_name(project_dir):
+    return re.sub(r'^-home-[^-]+-(workspace-)?', '', project_dir).lstrip('-') or project_dir
+
+
+def local_time(timestamp):
+    try:
+        return datetime.datetime.fromisoformat(timestamp.replace('Z', '+00:00')).astimezone().strftime('%Y-%m-%d %H:%M')
+    except (AttributeError, ValueError):
+        return '? ?'
+
+
+def first_date(path):
+    with open(path, errors='replace') as f:
+        for line in f:
+            match = re.search(r'"timestamp":"(\d{4}-\d{2}-\d{2}T[^"]+)"', line)
+            if match:
+                return local_time(match.group(1))[:10]
+    return 'undated'
+
+
+def chunks(text):
+    text = ' ⏎ '.join(part for part in text.strip().split('\n'))
+    while len(text) > CHUNK:
+        cut = text.rfind(' ', CHUNK // 2, CHUNK)
+        cut = cut if cut > 0 else CHUNK
+        yield text[:cut]
+        text = text[cut:].lstrip()
+    if text:
+        yield text
+
+
+def tool_summary(name, tool_input):
+    for key in ('description', 'command', 'file_path', 'pattern', 'skill', 'url', 'query', 'prompt'):
+        value = tool_input.get(key)
+        if isinstance(value, str) and value:
+            detail = value if key != 'skill' else f"{value} {tool_input.get('args', '')}".strip()
+            return f'{name} {key}={detail[:200]}'
+    return f'{name} {json.dumps(tool_input)[:200]}'
+
+
+def result_text(content, tool):
+    if isinstance(content, list):
+        content = ' '.join(b.get('text', '') for b in content if isinstance(b, dict))
+    text = str(content).strip()
+    if tool.startswith('mcp__') or tool in FULL_RESULT_TOOLS:
+        return text
+    return text[:TOOL_RESULT_CHARS]
+
+
+def full_result(block, entry):
+    """The complete tool output: toolUseResult holds it when the message carries only a preview."""
+    text = result_text(block.get('content'), 'mcp__')
+    extra = entry.get('toolUseResult')
+    if isinstance(extra, dict):
+        extra = '\n'.join(str(extra.get(k) or '') for k in ('stdout', 'stderr', 'content', 'file') if extra.get(k))
+    if isinstance(extra, str) and len(extra) > len(text):
+        text = extra
+    return text
+
+
+def render(path):
+    header = {'session': os.path.basename(path)[:-len('.jsonl')], 'cwd': None, 'title': None, 'branches': [],
+              'start': None, 'end': None}
+    lines = []
+    results = []
+    tool_names = {}
+
+    def emit(line_no, timestamp, role, text, into=None):
+        for chunk in chunks(text):
+            (lines if into is None else into).append(f'L{line_no} {local_time(timestamp)} {role}: {chunk}')
+
+    with open(path, errors='replace') as f:
+        for line_no, raw in enumerate(f, 1):
+            try:
+                entry = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            kind, timestamp = entry.get('type'), entry.get('timestamp')
+            if timestamp:
+                header['start'] = header['start'] or timestamp
+                header['end'] = timestamp
+            else:
+                timestamp = header['end']
+            header['cwd'] = header['cwd'] or entry.get('cwd')
+            branch = entry.get('gitBranch')
+            if branch and branch not in header['branches']:
+                header['branches'].append(branch)
+            if kind == 'custom-title' and entry.get('customTitle') != header['title']:
+                header['title'] = entry.get('customTitle')
+                emit(line_no, timestamp, 'title', entry.get('customTitle') or '')
+            elif kind == 'ai-title' and not header['title']:
+                header['title'] = entry.get('aiTitle') or entry.get('title')
+            elif kind == 'system' and entry.get('subtype') == 'away_summary':
+                emit(line_no, timestamp, 'summary', str(entry.get('content') or ''))
+            if entry.get('isSidechain') or kind not in ('user', 'assistant'):
+                continue
+            content = (entry.get('message') or {}).get('content')
+            blocks = [{'type': 'text', 'text': content}] if isinstance(content, str) else content or []
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                block_type = block.get('type')
+                if block_type == 'text':
+                    text = block.get('text', '')
+                    if kind == 'assistant':
+                        emit(line_no, timestamp, 'claude', text)
+                    elif text.startswith(SUMMARY_PREFIX):
+                        emit(line_no, timestamp, 'summary', text)
+                    elif text.startswith(PEER_PREFIX):
+                        sender = re.search(r'from-name="([^"]*)"', text)
+                        body = re.sub(r'<[^>]+>', '', text.split('\n', 1)[-1])
+                        emit(line_no, timestamp, f"peer {sender.group(1) if sender else '?'}", body)
+                    elif (command := re.search(r'<command-name>(/[^<]+)</command-name>', text)):
+                        arguments = re.search(r'<command-args>([^<]*)</command-args>', text)
+                        emit(line_no, timestamp, 'user', f"{command.group(1)} {arguments.group(1) if arguments else ''}")
+                    elif not text.startswith(NOISE_PREFIXES):
+                        emit(line_no, timestamp, 'user', text)
+                elif block_type == 'tool_use':
+                    tool_names[block.get('id')] = block.get('name', '?')
+                    emit(line_no, timestamp, 'tool', tool_summary(block.get('name', '?'), block.get('input') or {}))
+                elif block_type == 'tool_result':
+                    role = 'result!' if block.get('is_error') else 'result'
+                    tool = tool_names.get(block.get('tool_use_id'), '?')
+                    emit(line_no, timestamp, role, result_text(block.get('content'), tool))
+                    emit(line_no, timestamp, f'{role} {tool}', full_result(block, entry), into=results)
+
+    head = [
+        f"# session {header['session']}",
+        f"# title {header['title'] or '-'}",
+        f"# cwd {header['cwd'] or '-'}",
+        f"# branches {' '.join(header['branches']) or '-'}",
+        f"# time {local_time(header['start'])} to {local_time(header['end'])}",
+        f'# raw {path}',
+    ]
+    return '\n'.join(head + lines) + '\n', '\n'.join(head + results) + '\n'
+
+
+def main():
+    rebuild = '--all' in sys.argv[1:]
+    written = skipped = 0
+    for project_dir in sorted(os.listdir(PROJECTS)):
+        source_dir = os.path.join(PROJECTS, project_dir)
+        if not os.path.isdir(source_dir):
+            continue
+        for name in sorted(os.listdir(source_dir)):
+            if not name.endswith('.jsonl'):
+                continue
+            source = os.path.join(source_dir, name)
+            target_dir = os.path.join(OUT, project_name(project_dir))
+            target = os.path.join(target_dir, f'{first_date(source)}-{name[:-len(".jsonl")]}.txt')
+            if not rebuild and os.path.exists(target) and os.path.getmtime(target) >= os.path.getmtime(source):
+                skipped += 1
+                continue
+            os.makedirs(target_dir, exist_ok=True)
+            conversation, results = render(source)
+            results_target = target[:-len('.txt')] + '.results.txt'
+            for path, text in ((target, conversation), (results_target, results)):
+                with open(path + '.tmp', 'w') as f:
+                    f.write(text)
+                os.replace(path + '.tmp', path)
+            written += 1
+    print(f'claude-history: {written} updated, {skipped} current, in {OUT}')
+
+
+if __name__ == '__main__':
+    main()
