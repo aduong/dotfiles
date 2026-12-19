@@ -26,7 +26,7 @@ If the branch adds or upgrades third-party dependencies, review them per [depend
 
 Apply passes 2–5 directly, then report a punch list per pass. Never push; name the branches that moved.
 
-Run all passes before any human review of code, Adrian's included (r3, a PR, a teammate). Record each finished pass per branch in the project's status or notes file (`<branch> <commit>: simplicity, comments, naming, tests, commits, pr`), and check that record before handing a branch to a reviewer. A rewrite that changes code invalidates the passes after simplicity; rerun them.
+Run all passes before any human review of code, Adrian's included (r3, a PR, a teammate). Record each finished pass per branch in the project's status or notes file (`<branch> <commit>: simplicity, comments, naming, tests, commits, pr`), and check that record before handing a branch to a reviewer. Once every pass is recorded on the branch's tip, run `stage -C <worktree> pr-prep`. A rewrite that changes code invalidates the passes after simplicity; rerun them.
 
 ## Commit messages
 
