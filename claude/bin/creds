@@ -20,8 +20,9 @@ from pathlib import Path
 
 HOME = Path.home()
 PRIVATE_CONFIG = HOME / ".claude/private/creds.toml"
-# Logins with less left than this get flagged: about how long Adrian steps away for.
-SOON = dt.timedelta(hours=8)
+SOON_FRACTION_OF_LIFETIME = 0.25
+# About how long Adrian steps away for.
+SOON_AT_MOST = dt.timedelta(hours=8)
 COMMAND_TIMEOUT_SECONDS = 10
 
 
@@ -54,13 +55,19 @@ def human(delta: dt.timedelta) -> str:
     return f"{minutes}m"
 
 
-def by_expiry(tool: str, expires: dt.datetime, login: str, what: str = "") -> Result:
+def written_at(path: Path) -> dt.datetime:
+    return dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
+
+
+def by_expiry(tool: str, expires: dt.datetime, login: str, what: str = "", issued: dt.datetime | None = None) -> Result:
+    """Flags SOON when under 8h and under a quarter of the login's lifetime (when issued is known) are left."""
     left = expires - now()
     local = expires.astimezone().strftime("%a %b %d %H:%M %Z")
     prefix = f"{what} " if what else ""
     if left <= dt.timedelta(0):
         return Result(tool, "EXPIRED", f"{prefix}expired {local} ({human(left)} ago)", login)
-    status = "SOON" if left < SOON else "ok"
+    soon = min(SOON_AT_MOST, (expires - issued) * SOON_FRACTION_OF_LIFETIME) if issued else SOON_AT_MOST
+    status = "SOON" if left < soon else "ok"
     return Result(tool, status, f"{prefix}valid until {local} ({human(left)} left)", login)
 
 
@@ -80,13 +87,13 @@ def check_aws() -> list[Result]:
     results = []
     for url, profile in profiles_by_url.items():
         login = f"aws sso login --profile {profile}"
-        expires = None
-        for path in glob.glob(str(HOME / ".aws/sso/cache/*.json")):
-            cached = json.loads(Path(path).read_text())
+        expires = issued = None
+        for path in map(Path, glob.glob(str(HOME / ".aws/sso/cache/*.json"))):
+            cached = json.loads(path.read_text())
             if cached.get("startUrl") == url and "accessToken" in cached:
-                expires = parse_time(cached["expiresAt"])
+                expires, issued = parse_time(cached["expiresAt"]), written_at(path)
         tool = "aws sso" if len(profiles_by_url) == 1 else f"aws sso ({profile})"
-        results.append(by_expiry(tool, expires, login) if expires else Result(tool, "MISSING", "no cached token", login))
+        results.append(by_expiry(tool, expires, login, issued=issued) if expires else Result(tool, "MISSING", "no cached token", login))
     return results
 
 
@@ -108,7 +115,8 @@ def check_vault() -> list[Result]:
     data = json.loads(proc.stdout)["data"]
     if not data.get("expire_time"):
         return [Result("vault", "ok", "token never expires")]
-    return [by_expiry("vault", parse_time(data["expire_time"]), login)]
+    issued = dt.datetime.fromtimestamp(data["creation_time"], dt.timezone.utc)
+    return [by_expiry("vault", parse_time(data["expire_time"]), login, issued=issued)]
 
 
 def check_fly() -> list[Result]:
@@ -125,7 +133,7 @@ def check_fly() -> list[Result]:
         except ValueError:
             results.append(Result(f"fly {target}", "MISSING", "no token", login))
             continue
-        results.append(by_expiry(f"fly {target}", expires, login))
+        results.append(by_expiry(f"fly {target}", expires, login, issued=written_at(HOME / ".flyrc")))
     return results
 
 
@@ -170,7 +178,8 @@ def check_render() -> list[Result]:
     match = re.search(r"^\s*expires_at:\s*(\d+)", path.read_text(), re.M) if path.exists() else None
     if not match:
         return [Result("render", "MISSING", "no API token in cli.yaml", login)]
-    return [by_expiry("render", dt.datetime.fromtimestamp(int(match.group(1)), dt.timezone.utc), login)]
+    expires = dt.datetime.fromtimestamp(int(match.group(1)), dt.timezone.utc)
+    return [by_expiry("render", expires, login, issued=written_at(path))]
 
 
 def check_admin() -> list[Result]:
