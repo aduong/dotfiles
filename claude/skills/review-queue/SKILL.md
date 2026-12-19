@@ -8,7 +8,7 @@ argument-hint: "[PR number | 'comments' PR number]"
 
 ## Queue
 
-`gh pr list --search "review-requested:@me is:open"`, plus his open PRs with unaddressed review comments. Table per PR: number, author, title, size, age, other reviewers and their state, and whether it blocks one of his stacks. Recommend an order, then go one PR at a time; move on only when he says so. Whether another reviewer's approval suffices is his call; show it, do not drop the PR.
+`gh search prs --review-requested=@me --state=open` (all repos, direct and team requests; `gh pr list` sees only the current repo), plus his open PRs in any repo (`gh search prs --author=@me --state=open`) with unaddressed review comments. Table per PR: repo and number, author, title, size, age, requested of him or of a team, other reviewers and their state, and whether it blocks one of his stacks. Recommend an order, then go one PR at a time; move on only when he says so. Whether another reviewer's approval suffices is his call; show it, do not drop the PR.
 
 ## Watch list
 
