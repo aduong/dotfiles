@@ -28,6 +28,7 @@ if ! git diff --quiet -- '*BUILD.bazel' '*BUILD'; then
   status=1
 fi
 bazel build --keep_going "${packages[@]}" || status=1
-bazel test --keep_going "${packages[@]}" || status=1
+# Exit 4 means the packages have no test targets, which is not a failure.
+bazel test --keep_going "${packages[@]}" || [[ $? -eq 4 ]] || status=1
 echo "bazel-check $(git rev-parse --short=11 HEAD): $([[ $status -eq 0 ]] && echo pass || echo FAIL)"
 exit $status
