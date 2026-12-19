@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Records the workflow stage of a branch: `stage [-C dir] <stage>` appends date, commit, stage, Claude
+# session id (or -) and worktree to ~/.claude/stages/<repo>/<branch>, which `cs` reads.
+# `stage` alone prints the branch's history.
+set -euo pipefail
+
+if [[ ${1:-} == -C ]]; then
+  cd "$2"
+  shift 2
+fi
+
+stages=(explore design poc iterate breakdown pr-prep r3 push)
+
+usage() { local IFS='|'; echo "usage: stage [-C dir] [${stages[*]}]" >&2; exit 2; }
+
+# Worktrees of one repo share a common dir, so they share one stage directory.
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+repo=$(basename "$(dirname "$common_dir")")
+branch=$(git symbolic-ref --short HEAD 2> /dev/null) || { echo 'stage: HEAD is detached; check out a branch' >&2; exit 1; }
+file=~/.claude/stages/$repo/$branch
+
+if (( $# == 0 )); then
+  [[ -f $file ]] && cat "$file"
+  exit 0
+fi
+(( $# == 1 )) || usage
+[[ " ${stages[*]} " == *" $1 "* ]] || usage
+
+mkdir -p "$(dirname "$file")"
+printf '%s %s %s %s %s\n' "$(date -Iseconds)" "$(git rev-parse --short HEAD)" "$1" "${CLAUDE_CODE_SESSION_ID:--}" \
+  "$(git rev-parse --show-toplevel)" >> "$file"
+
