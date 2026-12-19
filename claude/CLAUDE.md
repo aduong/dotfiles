@@ -40,10 +40,19 @@ Default to no comment. Make the code carry it: a name, a named constant, a type,
 - "How often does X happen?" wants the system of record and its coverage, not a local reproduction.
 - Before asking me about past decisions or context, or reversing a decision, search session history with the `history` skill.
 
+# Scope of action
+
+Anything with effects my team can see (pushes, PRs, issue trackers, shared docs, chat, shared infrastructure) needs me in the loop: draft it, or do it only when I ask for that specific thing.
+
+- A question, or "your thoughts?", doesn't authorize edits, commits, posts, or measurements: answer, and propose the change.
+- Commit freely on branches you created; on others, only when I ask.
+- When I ask to create a PR: push the branch and open a draft PR with no reviewers. Force-push only your own branches, with a lease. Push nothing else unasked.
+- My own dev clusters are free to use; never touch prod.
+
 # Git and shared docs
 
 - One logical change per commit; messages per the pr-prep skill's commit section: a summary that eases the reader into the diff, not the diff in English.
-- Never push. When branches move, name them; no push commands.
+- When branches move, name them.
 - Keep attribution lines on your drafts. When I remove one from text I rewrote, do not restore it.
 
 # Ending a turn
