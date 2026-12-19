@@ -1,0 +1,209 @@
+#!/usr/bin/env -S python3 -I
+"""Reports which CLI logins are valid, when they expire, and the command that renews each.
+
+Reads state only: no check logs in or renews; the admin check may refresh its Okta token. Exits 1 if any login is expired or missing.
+Work-specific settings come from ~/.claude/private/creds.toml (vault_addr).
+"""
+
+import configparser
+import datetime as dt
+import glob
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+HOME = Path.home()
+PRIVATE_CONFIG = HOME / ".claude/private/creds.toml"
+# Logins with less left than this get flagged: about how long Adrian steps away for.
+SOON = dt.timedelta(hours=8)
+COMMAND_TIMEOUT_SECONDS = 10
+
+
+@dataclass
+class Result:
+    tool: str
+    status: str  # ok, SOON, EXPIRED, MISSING or UNKNOWN
+    detail: str
+    login: str = ""
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def parse_time(text: str) -> dt.datetime:
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text.strip()).replace("Z", "+00:00")
+    return dt.datetime.fromisoformat(text)
+
+
+def human(delta: dt.timedelta) -> str:
+    seconds = int(abs(delta.total_seconds()))
+    days, seconds = divmod(seconds, 86400)
+    hours, seconds = divmod(seconds, 3600)
+    minutes = seconds // 60
+    if days:
+        return f"{days}d{hours}h"
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    return f"{minutes}m"
+
+
+def by_expiry(tool: str, expires: dt.datetime, login: str, what: str = "") -> Result:
+    left = expires - now()
+    local = expires.astimezone().strftime("%a %b %d %H:%M %Z")
+    prefix = f"{what} " if what else ""
+    if left <= dt.timedelta(0):
+        return Result(tool, "EXPIRED", f"{prefix}expired {local} ({human(left)} ago)", login)
+    status = "SOON" if left < SOON else "ok"
+    return Result(tool, status, f"{prefix}valid until {local} ({human(left)} left)", login)
+
+
+def run(*argv: str) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS)
+
+
+def check_aws() -> list[Result]:
+    """One line per SSO start URL: every profile on it shares one cached token."""
+    config = configparser.ConfigParser()
+    config.read(HOME / ".aws/config")
+    profiles_by_url: dict[str, str] = {}
+    for section in config.sections():
+        url = config[section].get("sso_start_url")
+        if url and url not in profiles_by_url:
+            profiles_by_url[url] = section.removeprefix("profile ")
+    results = []
+    for url, profile in profiles_by_url.items():
+        login = f"aws sso login --profile {profile}"
+        expires = None
+        for path in glob.glob(str(HOME / ".aws/sso/cache/*.json")):
+            cached = json.loads(Path(path).read_text())
+            if cached.get("startUrl") == url and "accessToken" in cached:
+                expires = parse_time(cached["expiresAt"])
+        tool = "aws sso" if len(profiles_by_url) == 1 else f"aws sso ({profile})"
+        results.append(by_expiry(tool, expires, login) if expires else Result(tool, "MISSING", "no cached token", login))
+    return results
+
+
+def check_vault() -> list[Result]:
+    login = "vault login -method=oidc"
+    env = dict(os.environ)
+    if "VAULT_ADDR" not in env and PRIVATE_CONFIG.exists():
+        addr = tomllib.loads(PRIVATE_CONFIG.read_text()).get("vault_addr")
+        if addr:
+            env["VAULT_ADDR"] = addr
+    if "VAULT_ADDR" not in env:
+        return [Result("vault", "UNKNOWN", f"no VAULT_ADDR in the environment or {PRIVATE_CONFIG}")]
+    proc = subprocess.run(["vault", "token", "lookup", "-format=json"], capture_output=True, text=True,
+                          timeout=COMMAND_TIMEOUT_SECONDS, env=env)
+    if proc.returncode != 0:
+        reason = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "lookup failed"
+        status = "EXPIRED" if re.search(r"permission denied|missing client token|403", proc.stderr) else "UNKNOWN"
+        return [Result("vault", status, reason[:100], login)]
+    data = json.loads(proc.stdout)["data"]
+    if not data.get("expire_time"):
+        return [Result("vault", "ok", "token never expires")]
+    return [by_expiry("vault", parse_time(data["expire_time"]), login)]
+
+
+def check_fly() -> list[Result]:
+    proc = run("fly", "targets")
+    results = []
+    for line in proc.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 4:
+            continue
+        target = fields[0]
+        login = f"fly -t {target} login"
+        try:
+            expires = dt.datetime.strptime(" ".join(fields[-6:]), "%a, %d %b %Y %H:%M:%S %Z").replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            results.append(Result(f"fly {target}", "MISSING", "no token", login))
+            continue
+        results.append(by_expiry(f"fly {target}", expires, login))
+    return results
+
+
+def check_gh() -> list[Result]:
+    proc = run("gh", "auth", "status")
+    if proc.returncode == 0:
+        return [Result("gh", "ok", "logged in; tokens don't expire")]
+    return [Result("gh", "EXPIRED", "gh auth status failed", "gh auth login")]
+
+
+def check_gcloud() -> list[Result]:
+    login = "gcloud auth login"
+    config_dir = HOME / ".config/gcloud"
+    active = (config_dir / "active_config").read_text().strip() if (config_dir / "active_config").exists() else "default"
+    config = configparser.ConfigParser()
+    config.read(config_dir / f"configurations/config_{active}")
+    account = config.get("core", "account", fallback=None)
+    if not account:
+        return [Result("gcloud", "MISSING", "no active account", login)]
+    with sqlite3.connect(f"file:{config_dir / 'credentials.db'}?mode=ro", uri=True) as db:
+        stored = db.execute("select 1 from credentials where account_id = ?", (account,)).fetchone()
+    if not stored:
+        return [Result("gcloud", "MISSING", "no stored credential for the active account", login)]
+    return [Result("gcloud", "ok", "refresh token stored; refreshes silently")]
+
+
+def check_tailscale() -> list[Result]:
+    login = "sudo tailscale up"
+    proc = run("tailscale", "status", "--json")
+    status = json.loads(proc.stdout) if proc.stdout.strip() else {}
+    if status.get("BackendState") != "Running":
+        return [Result("tailscale", "EXPIRED", f"state {status.get('BackendState', 'unknown')}", login)]
+    expiry = (status.get("Self") or {}).get("KeyExpiry")
+    if not expiry:
+        return [Result("tailscale", "ok", "node key never expires")]
+    return [by_expiry("tailscale", parse_time(expiry), login, "node key")]
+
+
+def check_render() -> list[Result]:
+    login = "render login"
+    path = HOME / ".render/cli.yaml"
+    match = re.search(r"^\s*expires_at:\s*(\d+)", path.read_text(), re.M) if path.exists() else None
+    if not match:
+        return [Result("render", "MISSING", "no API token in cli.yaml", login)]
+    return [by_expiry("render", dt.datetime.fromtimestamp(int(match.group(1)), dt.timezone.utc), login)]
+
+
+def check_admin() -> list[Result]:
+    """Runs whoami against dev, which refreshes the Okta session if needed; a piped stderr keeps it from opening a browser."""
+    login = "admin auth login"
+    proc = run("admin", "--env", "dev", "auth", "whoami")
+    if proc.returncode == 0:
+        return [Result("admin", "ok", "Okta session valid; refresh token expiry is opaque")]
+    reason = (proc.stderr.strip().splitlines() or ["whoami failed"])[-1]
+    status = "EXPIRED" if re.search(r"session expired|not logged in", proc.stderr) else "UNKNOWN"
+    return [Result("admin", status, reason[:100], login)]
+
+
+CHECKS = [check_aws, check_vault, check_fly, check_gh, check_gcloud, check_tailscale, check_render, check_admin]
+
+
+def main() -> int:
+    results = []
+    for check in CHECKS:
+        name = check.__name__.removeprefix("check_")
+        try:
+            results.extend(check())
+        except FileNotFoundError as error:
+            results.append(Result(name, "UNKNOWN", f"not installed or no state: {error.filename}"))
+        except Exception as error:  # one broken check must not hide the others
+            results.append(Result(name, "UNKNOWN", f"check failed: {type(error).__name__}: {error}"[:120]))
+    tool_width = max(len(r.tool) for r in results)
+    status_width = max(len(r.status) for r in results)
+    for r in results:
+        renew = f"  run: {r.login}" if r.login and r.status != "ok" else ""
+        print(f"{r.tool:<{tool_width}}  {r.status:<{status_width}}  {r.detail}{renew}")
+    return 1 if any(r.status in ("EXPIRED", "MISSING") for r in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
