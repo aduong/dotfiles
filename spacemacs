@@ -633,6 +633,14 @@ Put your configuration code here, except for variables that should be set
 before packages are loaded."
   ;; ensure we use git-rebase-mode instead of helm-ls-git-rebase-todo-mode for rebases
   (delete '("/git-rebase-todo$" . helm-ls-git-rebase-todo-mode) auto-mode-alist)
+  (with-eval-after-load 'gnus
+    ;; Emacs 31 makes gnus-group-X inherit gnus-group-X-empty; sanityinc-solarized
+    ;; makes X-empty inherit X, and enable-theme rejects the cycle.
+    (dolist (face (face-list))
+      (let ((empty (intern-soft (format "%s-empty" face))))
+        (when (and empty (facep empty)
+                   (string-prefix-p "gnus-group-" (symbol-name face)))
+          (face-spec-set face '((t :weight bold)) 'face-defface-spec)))))
   ;; gcmh parks collections in idle time. The 1GB high threshold let ~1GB of
   ;; garbage pile up between them: Emacs sets the next GC trigger to the MAX of
   ;; `gc-cons-threshold' and (gc-cons-percentage * heap), so the absolute value
