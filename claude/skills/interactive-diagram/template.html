@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture</title>
+<style>
+  :root { --ink: #1f2328; --muted: #59636e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
+  header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #d0d7de; flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  header button { font: inherit; padding: 3px 10px; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; cursor: pointer; }
+  header .levels { color: var(--muted); display: flex; gap: 4px; align-items: center; }
+  header .levels button.current { background: #0969da; border-color: #0969da; color: #fff; }
+  header .legend { color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+  header .legend > span { white-space: nowrap; }
+  header .legend > .hint { white-space: normal; flex-basis: 100%; }
+  header .legend svg { vertical-align: middle; }
+  .swatch { display: inline-block; width: 14px; height: 11px; border: 1.5px solid; border-radius: 3px; vertical-align: -1px; margin-right: 3px; }
+
+  #viewport { flex: 1; overflow: hidden; position: relative; cursor: grab; touch-action: none; }
+  #viewport.panning { cursor: grabbing; user-select: none; }
+  #stage { position: absolute; top: 0; left: 0; padding: 16px; width: max-content; transform-origin: 0 0; }
+  #edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; }
+  .row { display: flex; gap: 28px; align-items: flex-start; justify-content: center; margin-bottom: 44px; }
+  .row:last-child { margin-bottom: 0; }
+  .col { display: flex; flex-direction: column; gap: 28px; align-items: center; }
+  .col > .row { align-self: stretch; }
+
+  /* Groups: expanded, a frame around their contents; collapsed, a single box. */
+  .group { --fill: #f6f8fa; --line: #afb8c1; position: relative; border: 1.5px dashed var(--line); border-radius: 10px; padding: 30px 16px 16px; transition: opacity .15s; }
+  .group.framed { border-style: solid; background: var(--frame-bg); }
+  .group > .title { position: absolute; top: 5px; left: 8px; z-index: 4; font: 600 11px/1.4 system-ui, sans-serif; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; border: 0; background: none; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+  .group > .title:hover { background: #eaeef2; }
+  .group > .title::before { content: "− "; font-weight: 400; }
+  .group > .stub { display: none; color: var(--muted); font-size: 12px; }
+  .group.collapsed { width: 230px; padding: 30px 10px 8px; border-style: solid; border-width: 2px; cursor: pointer; background: var(--fill); }
+  .group.collapsed > .title { position: static; display: block; margin: -24px 0 2px -4px; color: var(--ink); text-transform: none; letter-spacing: 0; font-size: 13px; text-align: left; }
+  .group.collapsed > .title::before { content: "+ "; }
+  .group.collapsed > .body { display: none; }
+  .group.collapsed > .stub { display: block; }
+
+  details.node { position: relative; z-index: 1; width: 210px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--fill); transition: opacity .15s; }
+  details.node.rounded { border-radius: 14px; }
+  details.node[open] { width: 300px; }
+  /* Several instances: two offset copies behind the box. */
+  details.node.many, .group.many.collapsed { box-shadow: 4px 4px 0 -1.5px var(--fill), 4px 4px 0 0 var(--line), 8px 8px 0 -1.5px var(--fill), 8px 8px 0 0 var(--line); margin: 0 8px 8px 0; }
+  details.node > summary { list-style: none; cursor: pointer; padding: 7px 10px; }
+  details.node > summary::-webkit-details-marker { display: none; }
+  details.node > summary b { display: block; }
+  details.node > summary b::before { content: "+ "; color: var(--muted); font-weight: 400; }
+  details.node[open] > summary b::before { content: "− "; }
+  details.node:not(:has(.more)) > summary b::before { content: none; }
+  details.node > summary span { color: var(--muted); font-size: 12px; }
+  details.node .more { padding: 0 10px 9px; font-size: 12px; border-top: 1px solid rgba(0,0,0,.08); }
+  details.node .more ul { margin: 6px 0 0; padding-left: 16px; }
+  details.node .more li { margin: 2px 0; }
+  code { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(0,0,0,.06); padding: 0 3px; border-radius: 3px; }
+
+  body.focus .endpoint:not(.lit) { opacity: .35; }
+  .endpoint.lit { outline: 3px solid rgba(9,105,218,.3); }
+  .edge { fill: none; stroke-width: 1.6; }
+  .edge.dashed { stroke-dasharray: 5 4; }
+  .edge.dim { opacity: .12; }
+  .edge.lit { stroke-width: 3; }
+  .label { font-size: 10.5px; fill: #3d444d; }
+  .label-bg { fill: #fff; opacity: .9; }
+  .label.dim, .label-bg.dim { opacity: .1; }
+  body.nolabels .label, body.nolabels .label-bg { display: none; }
+  body.nolabels .label.lit, body.nolabels .label-bg.lit { display: inline; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <span class="levels">Level <span id="levels"></span></span>
+  <button id="labels">Hide labels</button>
+  <button id="fit">Fit</button>
+  <span class="legend" id="legend"></span>
+</header>
+<div id="viewport"><div id="stage"><svg id="edges"></svg></div></div>
+
+<script>
+// BEGIN DIAGRAM
+const DIAGRAM = {
+  title: "Example: a web application",
+  defaultLevel: 2,
+
+  // Box styles, by name. rounded marks data stores.
+  styles: {
+    external: { fill: "#fff", line: "#6e7781", legend: "outside our control" },
+    service: { fill: "#e8efff", line: "#4769a8", legend: "our service" },
+    store: { fill: "#fff3df", line: "#b38336", legend: "data store", rounded: true },
+  },
+  // Solid frames for groups that mark a boundary.
+  frames: {
+    tenant: { fill: "#e9f5ec", line: "#47855b", background: "#f7fbf8", legend: "tenant boundary" },
+  },
+  // Edge colours; when collapsing merges edges, the highest rank wins.
+  wires: {
+    encrypted: { colour: "#1a7f37", legend: "encrypted", rank: 1 },
+    plaintext: { colour: "#bc4c00", legend: "not encrypted", rank: 2 },
+    local: { colour: "#6e7781", legend: "local to one host", rank: 0 },
+  },
+  // Edge patterns.
+  kinds: {
+    data: { legend: "request traffic" },
+    control: { legend: "configuration", dashed: true },
+  },
+
+  // Layout: row and col arrange children; group collapses; node is a box.
+  layout: { col: [
+    { row: [{ node: "browser", title: "Browser", subtitle: "Users' clients", style: "external" }] },
+    { row: [{ group: "region", title: "Region", stub: "Load balancer, app nodes and the database", body: { col: [
+      { row: [{ node: "lb", title: "Load balancer", subtitle: "Terminates TLS", style: "service", notes: ["Health-checks each app node every 5 s."] }] },
+      { row: [
+        { group: "appnode", title: "App node, one of many", stub: "App and its sidecar", many: true, body: { row: [
+          { node: "app", title: "App", subtitle: "Serves requests", style: "service" },
+          { node: "sidecar", title: "Sidecar", subtitle: "Fetches config", style: "service" },
+        ], gap: 90 } },
+        { group: "db", title: "Database", stub: "Primary and replicas", body: { col: [
+          { node: "primary", title: "Primary", subtitle: "Writes", style: "store" },
+          { node: "replica", title: "Replica", subtitle: "Reads", style: "store", many: true },
+        ] } },
+      ], gap: 120 },
+    ] } }] },
+  ] },
+
+  // label: "|" breaks lines; at: label position along the edge (0 to 1); count: parallel lines.
+  edges: [
+    { from: "browser", to: "lb", wire: "encrypted", kind: "data", label: "HTTPS" },
+    { from: "lb", to: "app", wire: "plaintext", kind: "data", label: "HTTP", count: 3 },
+    { from: "sidecar", to: "app", wire: "local", kind: "control", label: "config" },
+    { from: "app", to: "primary", wire: "encrypted", kind: "data", label: "writes" },
+    { from: "app", to: "replica", wire: "encrypted", kind: "data", label: "reads" },
+    { from: "primary", to: "replica", wire: "encrypted", kind: "data", label: "replication" },
+  ],
+};
+// END DIAGRAM
+
+const stage = document.getElementById("stage");
+const svg = document.getElementById("edges");
+const viewport = document.getElementById("viewport");
+const NS = "http://www.w3.org/2000/svg";
+
+function html(tag, attrs = {}, children = []) {
+  const e = document.createElement(tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  for (const c of children) e.append(c);
+  return e;
+}
+
+function el(tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+
+function paint(e, { fill, line }) {
+  e.style.setProperty("--fill", fill);
+  e.style.setProperty("--line", line);
+}
+
+// Builds the DOM for one layout item.
+function render(item) {
+  if (item.row || item.col) {
+    const e = html("div", { class: item.row ? "row" : "col" }, (item.row || item.col).map(render));
+    if (item.gap !== undefined) e.style.gap = `${item.gap}px`;
+    if (item.justify) e.style.justifyContent = item.justify;
+    if (item.align) e.style.alignItems = item.align;
+    return e;
+  }
+  if (item.group) {
+    const title = html("button", { class: "title" }, [item.title]);
+    const stub = html("div", { class: "stub" }, [item.stub || ""]);
+    const body = render(item.body);
+    body.classList.add("body");
+    const e = html("div", { class: "group", id: item.group }, [title, stub, body]);
+    if (item.many) e.classList.add("many");
+    if (item.frame) {
+      const f = DIAGRAM.frames[item.frame];
+      e.classList.add("framed");
+      paint(e, f);
+      e.style.setProperty("--frame-bg", f.background || "transparent");
+    }
+    return e;
+  }
+  if (item.node) {
+    const style = DIAGRAM.styles[item.style];
+    const summary = html("summary");
+    summary.innerHTML = `<b>${item.title}</b><span>${item.subtitle || ""}</span>`;
+    const e = html("details", { class: "node", id: item.node }, [summary]);
+    if (item.notes?.length) {
+      const more = html("div", { class: "more" });
+      more.innerHTML = `<ul>${item.notes.map(n => `<li>${n}</li>`).join("")}</ul>`;
+      e.append(more);
+    }
+    paint(e, style);
+    if (style.rounded) e.classList.add("rounded");
+    if (item.many) e.classList.add("many");
+    return e;
+  }
+  throw new Error(`unknown layout item: ${JSON.stringify(item).slice(0, 80)}`);
+}
+
+function renderLegend() {
+  const legend = document.getElementById("legend");
+  const item = inner => { const s = html("span"); s.innerHTML = inner; legend.append(s); };
+  const swatch = (fill, line, extra = "") => `<span class="swatch" style="background:${fill};border-color:${line};${extra}"></span>`;
+  for (const s of Object.values(DIAGRAM.styles)) if (s.legend) item(swatch(s.fill, s.line, s.rounded ? "border-radius:6px" : "") + s.legend);
+  for (const f of Object.values(DIAGRAM.frames || {})) if (f.legend) item(swatch(f.background || f.fill, f.line) + f.legend);
+  if (document.querySelector(".many")) item(swatch("#fff", "#6e7781", "box-shadow:3px 3px 0 -1.5px #fff,3px 3px 0 0 #6e7781") + "several instances");
+  const line = (colour, dashed, width) => `<svg width="34" height="8"><line x1="0" y1="4" x2="34" y2="4" stroke="${colour}" stroke-width="${width}"${dashed ? ' stroke-dasharray="5 4"' : ""}/></svg> `;
+  for (const w of Object.values(DIAGRAM.wires)) item(line(w.colour, false, 2.5) + w.legend);
+  for (const k of Object.values(DIAGRAM.kinds)) item(line("#6e7781", k.dashed, 1.4) + k.legend);
+  const hint = html("span", { class: "hint" }, ["Pick a level, or click a group's title to collapse or expand it. Click a component for its details. Hover to trace connections. Scroll to zoom, and drag to pan."]);
+  legend.append(hint);
+}
+
+document.title = DIAGRAM.title;
+document.getElementById("title").textContent = DIAGRAM.title;
+stage.append(render(DIAGRAM.layout));
+renderLegend();
+
+// Zoom and pan: the stage is transformed inside the viewport.
+const view = { zoom: 1, x: 0, y: 0 };
+const MIN_ZOOM = 0.2, MAX_ZOOM = 3;
+
+function applyView() {
+  stage.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+}
+
+// Scale down, never up, to fit the viewport's width, or with whole also its height.
+function fit(whole) {
+  const vw = viewport.clientWidth, vh = viewport.clientHeight;
+  const sw = stage.offsetWidth, sh = stage.offsetHeight;
+  view.zoom = Math.min(vw / sw, whole ? vh / sh : Infinity, 1);
+  view.x = (vw - sw * view.zoom) / 2;
+  view.y = Math.max(0, (vh - sh * view.zoom) / 2);
+  applyView();
+}
+
+viewport.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = viewport.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.zoom * Math.exp(-e.deltaY * 0.0015)));
+  view.x = px - (px - view.x) * (zoom / view.zoom);
+  view.y = py - (py - view.y) * (zoom / view.zoom);
+  view.zoom = zoom;
+  applyView();
+}, { passive: false });
+
+let pan = null;
+viewport.addEventListener("pointerdown", e => {
+  if (e.button !== 0 || e.target.closest("summary, .title, .group.collapsed, .more")) return;
+  e.preventDefault();
+  window.getSelection().removeAllRanges();
+  pan = { x: e.clientX - view.x, y: e.clientY - view.y };
+  viewport.setPointerCapture(e.pointerId);
+  viewport.classList.add("panning");
+});
+viewport.addEventListener("pointermove", e => {
+  if (!pan) return;
+  view.x = e.clientX - pan.x;
+  view.y = e.clientY - pan.y;
+  applyView();
+});
+viewport.addEventListener("pointerup", () => { pan = null; viewport.classList.remove("panning"); });
+
+// The box an edge attaches to: the component, or its outermost collapsed group.
+function visible(id) {
+  let shown = document.getElementById(id);
+  if (!shown) throw new Error(`edge names unknown id: ${id}`);
+  for (let g = shown.parentElement.closest(".group"); g; g = g.parentElement.closest(".group")) {
+    if (g.classList.contains("collapsed")) shown = g;
+  }
+  return shown;
+}
+
+function box(e) {
+  const r = e.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  return { x: (r.left - s.left) / view.zoom, y: (r.top - s.top) / view.zoom, w: r.width / view.zoom, h: r.height / view.zoom };
+}
+
+// Point where the line from b's centre towards p leaves b's rectangle.
+function exit(b, p) {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  const dx = p.x - cx, dy = p.y - cy;
+  const t = Math.min(dx ? (b.w / 2) / Math.abs(dx) : Infinity, dy ? (b.h / 2) / Math.abs(dy) : Infinity);
+  return { x: cx + dx * t, y: cy + dy * t };
+}
+
+// Edges between visible boxes; edges inside one collapsed group disappear,
+// and edges that collapse onto the same pair of boxes merge.
+function visibleEdges() {
+  const merged = new Map();
+  for (const { from, to, wire, kind, both = false, label, at = 0.5, count = 1 } of DIAGRAM.edges) {
+    const a = visible(from), b = visible(to);
+    if (a === b) continue;
+    const key = [a.id, b.id].sort().join(" ");
+    const m = merged.get(key);
+    if (!m) { merged.set(key, { a, b, labels: label ? [label] : [], wire, kind, both, at, count }); continue; }
+    m.count = Math.max(m.count, count);
+    if ((DIAGRAM.wires[wire].rank || 0) > (DIAGRAM.wires[m.wire].rank || 0)) m.wire = wire;
+    if (DIAGRAM.kinds[kind].dashed !== true) m.kind = kind;
+    if (label && !m.labels.includes(label)) m.labels.push(label);
+    if (both || m.a !== a) m.both = true;
+    m.at = 0.5;
+  }
+  return [...merged.values()];
+}
+
+function draw() {
+  svg.innerHTML = "";
+  svg.setAttribute("width", stage.scrollWidth);
+  svg.setAttribute("height", stage.scrollHeight);
+  const defs = el("defs", {});
+  for (const [wire, { colour }] of Object.entries(DIAGRAM.wires)) {
+    const m = el("marker", { id: `arrow-${wire}`, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
+    m.appendChild(el("path", { d: "M0,0 L10,5 L0,10 z", fill: colour }));
+    defs.appendChild(m);
+  }
+  svg.appendChild(defs);
+
+  let drawn = 0;
+  for (const { a, b, labels, wire, kind, both, at, count } of visibleEdges()) {
+    const ra = box(a), rb = box(b);
+    const p1 = exit(ra, { x: rb.x + rb.w / 2, y: rb.y + rb.h / 2 });
+    const p2 = exit(rb, { x: ra.x + ra.w / 2, y: ra.y + ra.h / 2 });
+    const ends = `${a.id} ${b.id}`;
+    const len = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+    const nx = -(p2.y - p1.y) / len, ny = (p2.x - p1.x) / len;
+    for (let k = 0; k < count; k++) {
+      const off = (k - (count - 1) / 2) * 7;
+      const arrow = `url(#arrow-${wire})`;
+      const cls = `edge${DIAGRAM.kinds[kind].dashed ? " dashed" : ""}`;
+      const line = el("line", { x1: p1.x + nx * off, y1: p1.y + ny * off, x2: p2.x + nx * off, y2: p2.y + ny * off, class: cls, stroke: DIAGRAM.wires[wire].colour, "marker-end": arrow });
+      if (both) line.setAttribute("marker-start", arrow);
+      line.dataset.ends = ends;
+      svg.appendChild(line);
+    }
+    drawn++;
+
+    if (!labels.length) continue;
+    const lines = labels.length > 1 ? labels.map(l => l.replaceAll("|", " ")) : labels[0].split("|");
+    // A label on parallel lines sits beside them, on the upper side, instead of over them.
+    const side = count > 1 ? ((count - 1) / 2 * 7 + lines.length * 6.5 + 5) * (ny > 0 ? -1 : 1) : 0;
+    const lx = p1.x + (p2.x - p1.x) * at + nx * side;
+    const ly = p1.y + (p2.y - p1.y) * at + ny * side - (lines.length - 1) * 6.5;
+    const text = el("text", { x: lx, y: ly, class: "label", "text-anchor": "middle", "dominant-baseline": "middle" });
+    lines.forEach((t, i) => {
+      const span = el("tspan", { x: lx, dy: i ? 13 : 0 });
+      span.textContent = t;
+      text.appendChild(span);
+    });
+    text.dataset.ends = ends;
+    svg.appendChild(text);
+    const bb = text.getBBox();
+    const bg = el("rect", { x: bb.x - 2, y: bb.y - 1, width: bb.width + 4, height: bb.height + 2, rx: 3, class: "label-bg" });
+    bg.dataset.ends = ends;
+    svg.insertBefore(bg, text);
+  }
+  markEndpoints();
+  markLevel();
+  document.body.dataset.edges = drawn;
+}
+
+function markEndpoints() {
+  document.querySelectorAll(".endpoint").forEach(e => e.classList.remove("endpoint"));
+  document.querySelectorAll("details.node, .group.collapsed").forEach(e => {
+    if (visible(e.id) === e) e.classList.add("endpoint");
+  });
+}
+
+function focus(target) {
+  document.body.classList.toggle("focus", !!target);
+  const linked = new Set(target ? [target.id] : []);
+  for (const e of svg.querySelectorAll("[data-ends]")) {
+    const ends = e.dataset.ends.split(" ");
+    const on = !!target && ends.includes(target.id);
+    if (on) ends.forEach(n => linked.add(n));
+    e.classList.toggle("lit", on);
+    e.classList.toggle("dim", !!target && !on);
+  }
+  document.querySelectorAll(".endpoint").forEach(n => n.classList.toggle("lit", linked.has(n.id)));
+}
+
+for (const g of document.querySelectorAll(".group")) {
+  g.querySelector(":scope > .title").addEventListener("click", e => {
+    e.stopPropagation();
+    g.classList.toggle("collapsed");
+    draw();
+  });
+  g.addEventListener("click", e => {
+    if (g.classList.contains("collapsed")) { e.stopPropagation(); g.classList.remove("collapsed"); draw(); }
+  });
+}
+stage.addEventListener("mouseover", e => {
+  const t = e.target.closest(".endpoint");
+  focus(t && visible(t.id) === t ? t : null);
+});
+stage.addEventListener("mouseleave", () => focus(null));
+for (const n of document.querySelectorAll("details.node")) n.addEventListener("toggle", draw);
+
+// A group's level is its nesting depth; showing level N expands the groups above it.
+const groups = [...document.querySelectorAll(".group")];
+const depth = g => { let d = 0; for (let e = g; e; e = e.parentElement.closest(".group")) d++; return d; };
+const levelCount = Math.max(0, ...groups.map(depth)) + 1;
+const levelButtons = [];
+function setLevel(level) {
+  groups.forEach(g => g.classList.toggle("collapsed", depth(g) >= level));
+  draw();
+}
+function markLevel() {
+  const matches = level => groups.every(g => g.classList.contains("collapsed") === (depth(g) >= level));
+  levelButtons.forEach((b, i) => b.classList.toggle("current", matches(i + 1)));
+}
+for (let level = 1; level <= levelCount; level++) {
+  const b = html("button", {}, [String(level)]);
+  b.title = level === 1 ? "Collapse every group" : level === levelCount ? "Expand every group" : `Expand groups to depth ${level - 1}`;
+  b.onclick = () => setLevel(level);
+  levelButtons.push(b);
+  document.getElementById("levels").append(b);
+}
+document.getElementById("labels").onclick = e => {
+  const hidden = document.body.classList.toggle("nolabels");
+  e.target.textContent = hidden ? "Show labels" : "Hide labels";
+};
+document.getElementById("fit").onclick = () => fit(true);
+
+// Start from the URL's hash, e.g. #level=2 or #collapsed=a,b.
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.has("collapsed")) hash.get("collapsed").split(",").forEach(id => document.getElementById(id)?.classList.add("collapsed"));
+else groups.forEach(g => g.classList.toggle("collapsed", depth(g) >= (Number(hash.get("level")) || DIAGRAM.defaultLevel || levelCount)));
+new ResizeObserver(draw).observe(stage);
+draw();
+fit(false);
+</script>
+</body>
+</html>
