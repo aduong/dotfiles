@@ -59,12 +59,6 @@ Anything with effects my team can see (pushes, PRs, issue trackers, shared docs,
 
 Before ending a turn, run `needs <kind> <ask>` to record what you need from me; `needs` with no arguments lists the kinds.
 
-# Trials
-
-Until the next `/claude-retro` scores them, which removes this section:
-
-- After a pstack skill finishes, ask in one line, starting with "pstack check:", whether it was worth it. A pstack skill is one where `ls -l ~/.claude/skills/<name>` points into `~/workspace/github/pstack`; check before asking.
-
 # Skills
 
 When one of my skills and a repo's or team's skill cover the same task, use mine; use theirs only for what mine doesn't cover.
