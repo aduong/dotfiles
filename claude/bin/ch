@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Starts a Claude session from a /handoff note: the newest open one, or the newest whose name contains $1.
+# With none open, waits for one to appear: woken by inotifywait when installed, else by polling.
+set -euo pipefail
+
+# Everything runs inside main, which bash parses whole before running, so editing this file
+# while a ch is waiting can't change what that ch does next.
+main() {
+shopt -s nullglob
+
+dir=~/.claude/handoffs
+# A note younger than this may still be being written by /handoff.
+settle_seconds=1
+poll_seconds=1
+
+# field FILE KEY prints KEY's value from FILE's frontmatter only.
+field() { sed -n '1{/^---$/!q};2,/^---$/{s/^'"$2"': *//p}' "$1" | head -n 1; }
+
+# claim prints the newest settled open note matching $1 after marking it claimed, or nothing.
+# A note named in $2 counts as settled: inotify saw its writer close it.
+claim() {
+  local all=("$dir"/*.md) candidate now
+  now=$(date +%s)
+  for candidate in $( (( ${#all[@]} )) && ls -t -- "${all[@]}"); do
+    [[ -z ${1:-} || $(basename "$candidate") == *"$1"* ]] || continue
+    [[ $(basename "$candidate") == "${2:-}" ]] || (( now - $(stat -c %Y "$candidate") >= settle_seconds )) || continue
+    if [[ $(field "$candidate" status) == open ]]; then
+      sed -i '0,/^status: open$/s//status: claimed/' "$candidate"
+      echo "$candidate"
+      return
+    fi
+  done
+}
+
+if ! command -v inotifywait > /dev/null; then
+  echo "warning: inotifywait not found, so ch polls every ${poll_seconds}s for new handoffs; install inotify-tools (sudo apt install inotify-tools) to pick them up as soon as they're written" >&2
+fi
+
+mkdir -p "$dir"
+# The watch starts before the first check, so a note written between a check and the next wait
+# still queues an event; reading it with a timeout re-checks notes that were still settling.
+watching=
+if command -v inotifywait > /dev/null; then
+  coproc WATCH { exec inotifywait -m -e close_write -e moved_to --format %f "$dir" 2>&1; }
+  while read -r -u "${WATCH[0]}" line && [[ $line != 'Watches established.' ]]; do :; done
+  watching=1
+fi
+stop_watch() { [[ -n $watching ]] && kill "$WATCH_PID" 2> /dev/null; true; }
+trap stop_watch EXIT
+trap 'stop_watch; exit 130' INT TERM HUP
+
+note=
+waiting=
+closed=
+while true; do
+  note=$(flock "$dir/.claim.lock" bash -c "$(declare -f field claim); dir=$(printf %q "$dir"); settle_seconds=$settle_seconds; shopt -s nullglob; claim $(printf %q "${1:-}") $(printf %q "$closed")")
+  [[ -n $note ]] && break
+  if [[ -z $waiting ]]; then
+    echo "waiting for a handoff${1:+ matching $1} in $dir (Ctrl-C to stop)" >&2
+    waiting=1
+  fi
+  if [[ -n $watching ]]; then
+    read -r -t "$poll_seconds" -u "${WATCH[0]}" closed || closed=
+  else
+    sleep "$poll_seconds"
+  fi
+done
+
+args=()
+name=$(field "$note" name)
+model=$(field "$note" model)
+effort=$(field "$note" effort)
+[[ -n $name ]] && args+=(--name "$name")
+[[ -n $model ]] && args+=(--model "$model")
+[[ -n $effort ]] && args+=(--effort "$effort")
+
+echo "picking up $(basename "$note")${name:+ as $name}${model:+ on $model}${effort:+ at $effort effort}"
+stop_watch
+trap - EXIT
+cd "$(field "$note" cwd)"
+exec claude "${args[@]}" "ch claimed $note for this session. Read it and continue from its next step."
+}
+
+main "$@"
