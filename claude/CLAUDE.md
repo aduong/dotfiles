@@ -46,6 +46,10 @@ Default to no comment. Make the code carry it: a name, a named constant, a type,
 - Never push. When branches move, name them; no push commands.
 - Keep attribution lines on your drafts. When I remove one from text I rewrote, do not restore it.
 
+# Ending a turn
+
+Before ending a turn, run `needs <kind> <ask>` to record what you need from me; `needs` with no arguments lists the kinds.
+
 # Trials
 
 Until the next `/claude-retro` scores them, which removes this section:

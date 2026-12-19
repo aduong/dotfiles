@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Records what this Claude session needs from Adrian when its turn ends, for `cs`:
+# `needs <kind> <ask>` writes ~/.claude/needs/<session id>, which the needs-check Stop hook requires once per stop.
+set -euo pipefail
+
+usage() {
+  cat >&2 << 'USAGE'
+usage: needs <kind> <ask, one line>
+  approve  a yes/no on an action you propose
+  act      Adrian runs a command, logs in, or does something outside the chat
+  answer   a fact or a choice
+  review   focused reading, such as a doc or PR; include the size, e.g. "~30 min"
+  wait     you wait on a background task, CI, or another session
+  none     nothing needed; the ask is optional
+USAGE
+  exit 2
+}
+
+[[ -n ${CLAUDE_CODE_SESSION_ID:-} ]] || { echo 'needs: CLAUDE_CODE_SESSION_ID is unset; run it from a Claude session' >&2; exit 1; }
+kind=${1:-}
+case $kind in
+  approve | act | answer | review | wait) (( $# == 2 )) && [[ -n $2 ]] || usage ;;
+  none) (( $# <= 2 )) || usage ;;
+  *) usage ;;
+esac
+
+dir=~/.claude/needs
+mkdir -p "$dir"
+tmp=$(mktemp "$dir/.tmp.XXXXXX")
+jq -n --arg kind "$kind" --arg ask "${2:-}" --argjson at "$(date +%s%3N)" \
+  '{kind: $kind, ask: $ask, at: $at, stopped_at: null}' > "$tmp"
+mv "$tmp" "$dir/$CLAUDE_CODE_SESSION_ID"
