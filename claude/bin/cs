@@ -4,12 +4,12 @@
 Usage: cs [--all]
 
 Sessions: idle sessions, quickest asks first (approve, act, answer, review), then unknown, wait and none,
-longest waiting first within each. The ask comes from ~/.claude/needs (written by `needs`, required by the
+then busy sessions, longest first within each. The ask comes from ~/.claude/needs (written by `needs`, required by the
 needs-check Stop hook), or, marked ?, from the transcript's last line. Liveness and status come from ~/.claude/sessions.
 
 Branches: your open PRs and the branches in ~/.claude/stages (written by `stage`), newest first, with stage,
 PR, and the session that last staged it. Staged branches whose PR is merged or closed, or untouched for
-BRANCH_MAX_AGE_DAYS, are hidden. --all shows busy sessions and hidden branches.
+BRANCH_MAX_AGE_DAYS, are hidden. --all shows hidden branches.
 
 cs is cheap enough to run every few seconds (e.g. under viddy): it never waits on GitHub. When the PR cache
 is older than PR_REFRESH_SECONDS it starts `cs --refresh-prs` in the background and shows the cache's age.
@@ -283,8 +283,8 @@ def main():
     for session in sessions:
         name = clip(names[session['sessionId']], SESSION_WIDTH)
         if session['status'] == 'busy':
-            if show_all:
-                session_rows.append((len(NEEDS_ORDER), 0, [('busy', DIM), (name, DIM), ('', ''), ('', '')]))
+            session_rows.append((len(NEEDS_ORDER), session['statusUpdatedAt'], [
+                (duration(now - session['statusUpdatedAt'] / 1000), DIM), (name, DIM), ('busy', DIM), ('', '')]))
             continue
         kind, ask = needs(session)
         row_style = DIM if kind in ('wait', 'none') else ''
