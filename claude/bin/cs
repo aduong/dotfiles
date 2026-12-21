@@ -4,7 +4,7 @@
 Usage: cs [--all]
 
 Sessions: idle sessions, quickest asks first (approve, act, answer, review), then unknown, wait and none,
-then busy sessions, longest first within each. The ask comes from ~/.claude/needs (written by `needs`, required by the
+then busy sessions and ones yet to have a turn, longest first within each. The ask comes from ~/.claude/needs (written by `needs`, required by the
 needs-check Stop hook), or, marked ?, from the transcript's last line. Liveness and status come from ~/.claude/sessions.
 
 Branches: your open PRs and the branches in ~/.claude/stages (written by `stage`), newest first, with stage,
@@ -44,9 +44,10 @@ NEEDS_STALE_SECONDS = 30
 SESSION_WIDTH = 32
 BRANCH_WIDTH = 40
 NEEDS_ORDER = ('approve', 'act', 'answer', 'review', '?', 'wait', 'none')
-REQUIRED_FIELDS = {'pid': int, 'procStart': str, 'sessionId': str, 'cwd': str, 'status': str, 'statusUpdatedAt': int}
+REQUIRED_FIELDS = {'pid': int, 'procStart': str, 'sessionId': str, 'cwd': str, 'startedAt': int}
+STATUS_FIELDS = {'status': str, 'statusUpdatedAt': int}
 # shell: the turn ended with a background shell still running, so the session is idle to Adrian.
-STATUSES = ('idle', 'busy', 'shell')
+STATUSES = ('idle', 'busy', 'shell', 'starting')
 
 COLOUR = 'NO_COLOR' not in os.environ
 BOLD, DIM, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN = '1', '2', '31', '32', '33', '34', '35', '36'
@@ -66,7 +67,10 @@ def paint(text, style):
 def load_session(path):
     with open(path) as f:
         session = json.load(f)
-    for field, kind in REQUIRED_FIELDS.items():
+    # A session that has not had a turn yet (new, or still in the --resume picker) has no status fields.
+    if not STATUS_FIELDS.keys() & session.keys() and not transcript_path(session.get('sessionId')):
+        session.update(status='starting', statusUpdatedAt=session.get('startedAt'))
+    for field, kind in {**REQUIRED_FIELDS, **STATUS_FIELDS}.items():
         if not isinstance(session.get(field), kind):
             fail(f'{path}: field {field!r} is {session.get(field)!r}, expected {kind.__name__}; the session file format changed')
     if session['status'] not in STATUSES:
@@ -90,11 +94,16 @@ def live_sessions():
     return [s for s in sessions if 'parkedJobId' not in s and is_alive(s)]
 
 
-def last_said(session_id):
+def transcript_path(session_id):
     paths = glob.glob(os.path.join(CLAUDE, 'projects', '*', f'{session_id}.jsonl'))
-    if not paths:
+    return paths[0] if paths else None
+
+
+def last_said(session_id):
+    path = transcript_path(session_id)
+    if not path:
         return ''
-    with open(paths[0], 'rb') as f:
+    with open(path, 'rb') as f:
         f.seek(max(0, os.fstat(f.fileno()).st_size - TRANSCRIPT_TAIL_BYTES))
         lines = f.read().splitlines()[1:]
     for line in reversed(lines):
@@ -282,9 +291,10 @@ def main():
     session_rows = []
     for session in sessions:
         name = clip(names[session['sessionId']], SESSION_WIDTH)
-        if session['status'] == 'busy':
+        if session['status'] in ('busy', 'starting'):
             session_rows.append((len(NEEDS_ORDER), session['statusUpdatedAt'], [
-                (duration(now - session['statusUpdatedAt'] / 1000), DIM), (name, DIM), ('busy', DIM), ('', '')]))
+                (duration(now - session['statusUpdatedAt'] / 1000), DIM), (name, DIM), (session['status'], DIM),
+                ('', '')]))
             continue
         kind, ask = needs(session)
         row_style = DIM if kind in ('wait', 'none') else ''
